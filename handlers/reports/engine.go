@@ -464,10 +464,6 @@ func (re *ReportEngine) buildQuery(
 		return "", nil, aliasErr
 	}
 	query.WriteString(fmt.Sprintf("\nFROM %s AS %s", dataSources[0].TableName, baseAlias))
-	requiredJoins := re.collectRequiredJoins(fields, filters, groupings, sortings)
-	for _, joinClause := range requiredJoins {
-		query.WriteString("\n" + joinClause)
-	}
 
 	// JOIN clauses (for multi-table reports). join_type and join_on come from
 	// the saved definition, so both are rebuilt from validated parts.
@@ -495,6 +491,15 @@ func (re *ReportEngine) buildQuery(
 			dsAlias,
 			joinOn,
 		))
+	}
+
+	// Lookup joins for virtual fields (names, labels, workflow) go after every
+	// data source join: they may read any data source's columns, so all of
+	// those aliases must already be in scope. No data source join can refer to
+	// them, since join conditions are limited to data source aliases.
+	requiredJoins := re.collectRequiredJoins(sourceTables, fields, filters, groupings, sortings)
+	for _, joinClause := range sortedJoinClauses(requiredJoins) {
+		query.WriteString("\n" + joinClause)
 	}
 
 	// WHERE clause
@@ -639,6 +644,11 @@ func (re *ReportEngine) resolveColumnRef(sourceTables map[string]string, dataSou
 	}
 	dataSource, fieldName = strings.TrimSpace(dataSource), strings.TrimSpace(fieldName)
 
+	// "<column>__label": the display label of the row <column> references.
+	if column, ok := strings.CutSuffix(fieldName, referenceLabelSuffix); ok && column != "" {
+		return re.referenceLabelRef(sourceTables, dataSource, column)
+	}
+
 	// Validate the column actually exists in the resolved table/view, otherwise
 	// the query fails with SQLSTATE 42703. Per-form views only project fields the
 	// form schema declares, but the report builder also offers keys inferred from
@@ -665,6 +675,7 @@ func (re *ReportEngine) resolveColumnRef(sourceTables map[string]string, dataSou
 }
 
 func (re *ReportEngine) collectRequiredJoins(
+	sourceTables map[string]string,
 	fields []models.ReportField,
 	filters []models.ReportFilter,
 	groupings []models.ReportGrouping,
@@ -674,6 +685,13 @@ func (re *ReportEngine) collectRequiredJoins(
 	// dataSource is written into the join SQL; buildQuery has already checked it
 	// is a declared data source alias (validateDataSourceRefs).
 	register := func(fieldName string, dataSource string) {
+		if column, ok := strings.CutSuffix(strings.TrimSpace(fieldName), referenceLabelSuffix); ok && column != "" &&
+			sqlIdentifierPattern.MatchString(column) && sqlIdentifierPattern.MatchString(dataSource) {
+			if target, found := re.lookupReference(sourceTables, dataSource, column); found {
+				joins[referenceJoinAlias(dataSource, column)] = re.referenceJoinClause(target, dataSource, column)
+			}
+			return
+		}
 		switch fieldName {
 		case "submitted_by_name", "created_by_name":
 			// form_submissions uses submitted_by; legacy reports may use created_by_name alias.

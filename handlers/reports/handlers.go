@@ -122,16 +122,6 @@ func buildDashboardExecuteCacheKey(dashboardID string, userID string, widgetFilt
 	return dashboardID + ":" + userID + ":" + string(filtersJSON)
 }
 
-func buildSystemFields(tableName string, title string, fields []FieldDef) map[string]interface{} {
-	return map[string]interface{}{
-		"table_name":  tableName,
-		"form_title":  title,
-		"form_fields": fields,
-		"db_fields":   []map[string]interface{}{},
-		"all_fields":  fields,
-	}
-}
-
 func getDMSDocumentFields() []FieldDef {
 	return []FieldDef{
 		{ID: "id", Label: "Document ID", Type: "text", DataType: "text", Source: "system", ColumnName: "id"},
@@ -884,6 +874,7 @@ func GetFormTableFields(w http.ResponseWriter, r *http.Request) {
 			{"id": "created_at", "label": "Created At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "created_at"},
 			{"id": "updated_at", "label": "Updated At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "updated_at"},
 		}
+		attendanceSessionFields = withReferenceLabelFields(db, "attendance_sessions", attendanceSessionFields)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"table_name":  "attendance_sessions",
@@ -920,6 +911,7 @@ func GetFormTableFields(w http.ResponseWriter, r *http.Request) {
 			{"id": "created_at", "label": "Created At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "created_at"},
 			{"id": "updated_at", "label": "Updated At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "updated_at"},
 		}
+		attendanceEventFields = withReferenceLabelFields(db, "attendance_events", attendanceEventFields)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"table_name":  "attendance_events",
@@ -946,6 +938,7 @@ func GetFormTableFields(w http.ResponseWriter, r *http.Request) {
 			{"id": "transitioned_at", "label": "Transitioned At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "transitioned_at"},
 			{"id": "created_at", "label": "Created At", "type": "datetime", "dataType": "datetime", "source": "system", "column_name": "created_at"},
 		}
+		wtFields = withReferenceLabelFields(db, "workflow_transitions", wtFields)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
 			"table_name":  "workflow_transitions",
@@ -957,21 +950,24 @@ func GetFormTableFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if normalizedTable == "documents" {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(buildSystemFields("documents", "DMS Documents", getDMSDocumentFields()))
-		return
+	systemTables := map[string]struct {
+		title  string
+		fields []FieldDef
+	}{
+		"documents": {"DMS Documents", getDMSDocumentFields()},
+		"projects":  {"PMS Projects", getPMSProjectFields()},
+		"tasks":     {"PMS Tasks", getPMSTaskFields()},
 	}
-
-	if normalizedTable == "projects" {
+	if system, ok := systemTables[normalizedTable]; ok {
+		fields := withReferenceLabelFields(db, normalizedTable, fieldDefMaps(system.fields))
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(buildSystemFields("projects", "PMS Projects", getPMSProjectFields()))
-		return
-	}
-
-	if normalizedTable == "tasks" {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(buildSystemFields("tasks", "PMS Tasks", getPMSTaskFields()))
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"table_name":  normalizedTable,
+			"form_title":  system.title,
+			"form_fields": fields,
+			"db_fields":   []map[string]interface{}{},
+			"all_fields":  fields,
+		})
 		return
 	}
 
